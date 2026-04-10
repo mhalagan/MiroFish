@@ -957,9 +957,10 @@ def search_graph_tool():
                 "error": t('api.requireGraphIdAndQuery')
             }), 400
         
-        from ..services.zep_tools import ZepToolsService
-        
-        tools = ZepToolsService()
+        from ..services.graph_tools import GraphToolsService
+        from ..services.kg_client import get_kg_client
+
+        tools = GraphToolsService(kg_client=get_kg_client())
         result = tools.search_graph(
             graph_id=graph_id,
             query=query,
@@ -1001,9 +1002,10 @@ def get_graph_statistics_tool():
                 "error": t('api.requireGraphId')
             }), 400
         
-        from ..services.zep_tools import ZepToolsService
-        
-        tools = ZepToolsService()
+        from ..services.graph_tools import GraphToolsService
+        from ..services.kg_client import get_kg_client
+
+        tools = GraphToolsService(kg_client=get_kg_client())
         result = tools.get_graph_statistics(graph_id)
         
         return jsonify({
