@@ -455,7 +455,7 @@ class GraphToolsService:
             type_result = session.run(
                 "MATCH (n) WHERE n.group_id = $gid "
                 "UNWIND labels(n) AS label "
-                "WITH label WHERE label NOT IN ['Entity', 'Node', 'Episodic'] "
+                "WITH label WHERE NOT label IN ['Entity', 'Node', 'Episodic'] "
                 "RETURN DISTINCT label ORDER BY label",
                 gid=graph_id,
             )
