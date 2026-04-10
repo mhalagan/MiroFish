@@ -572,7 +572,7 @@ def get_graph_data(graph_id: str):
 @graph_bp.route('/delete/<graph_id>', methods=['DELETE'])
 def delete_graph(graph_id: str):
     """
-    删除Zep图谱
+    删除知识图谱
     """
     try:
         if not Config.NEO4J_PASSWORD:

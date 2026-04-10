@@ -17,7 +17,7 @@ dependencies = [
     "openai>=1.0.0",
     
     # Graphiti / Neo4j
-    "graphiti-core[neo4j]",
+    "graphiti-core",
     "neo4j",
     
     # OASIS 社交媒体模拟

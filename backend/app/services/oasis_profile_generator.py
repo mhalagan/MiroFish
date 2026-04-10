@@ -20,7 +20,7 @@ from openai import OpenAI
 from ..config import Config
 from ..utils.logger import get_logger
 from ..utils.locale import get_language_instruction, get_locale, set_locale, t
-from .zep_entity_reader import EntityNode, ZepEntityReader
+from .entity_reader import EntityNode, EntityReader
 
 logger = get_logger('mirofish.oasis_profile')
 
@@ -278,7 +278,7 @@ class OasisProfileGenerator:
         suffix = random.randint(100, 999)
         return f"{username}_{suffix}"
     
-    def _search_zep_for_entity(self, entity: EntityNode) -> Dict[str, Any]:
+    def _search_graphiti_for_entity(self, entity: EntityNode) -> Dict[str, Any]:
         """
         使用Graphiti搜索功能获取实体相关的丰富信息
 
@@ -399,7 +399,7 @@ class OasisProfileGenerator:
                 context_parts.append("### 关联实体信息\n" + "\n".join(related_info))
         
         # 4. 使用Graphiti检索获取更丰富的信息
-        graphiti_results = self._search_zep_for_entity(entity)
+        graphiti_results = self._search_graphiti_for_entity(entity)
 
         if graphiti_results.get("facts"):
             # 去重：排除已存在的事实
