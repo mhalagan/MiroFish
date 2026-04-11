@@ -14,12 +14,16 @@ from app.services.graph_tools import (
 
 
 def _make_service():
-    """Create GraphToolsService with mocked KGClient."""
+    """Create GraphToolsService with mocked KGClient.
+
+    KGClient.make_graphiti() returns a fresh AsyncMock on each call — this
+    matches the new pattern where services create Graphiti per-operation.
+    """
     client = MagicMock()
     session = MagicMock()
     client.driver.session.return_value.__enter__ = MagicMock(return_value=session)
     client.driver.session.return_value.__exit__ = MagicMock(return_value=False)
-    client.graphiti = AsyncMock()
+    client.make_graphiti.return_value = AsyncMock()
     return GraphToolsService(kg_client=client), client, session
 
 

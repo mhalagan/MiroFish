@@ -13,7 +13,7 @@ from app.services.graph_memory_updater import GraphMemoryUpdater, AgentActivity
 def _make_updater(group_id: str = "test-group") -> GraphMemoryUpdater:
     """Return a GraphMemoryUpdater backed by a mock KGClient."""
     client = MagicMock()
-    client.graphiti = AsyncMock()
+    client.make_graphiti.return_value = AsyncMock()
     return GraphMemoryUpdater(kg_client=client, group_id=group_id)
 
 
@@ -206,7 +206,7 @@ class TestGraphMemoryUpdater:
     @patch('app.services.graph_memory_updater.asyncio')
     def test_send_calls_add_episode(self, mock_asyncio):
         client = MagicMock()
-        client.graphiti = AsyncMock()
+        client.make_graphiti.return_value = AsyncMock()
         updater = GraphMemoryUpdater(kg_client=client, group_id="test-group")
 
         updater._send_to_graph("Test activity text")
@@ -216,7 +216,7 @@ class TestGraphMemoryUpdater:
     @patch('app.services.graph_memory_updater.asyncio')
     def test_send_passes_group_id_in_episode_name(self, mock_asyncio):
         client = MagicMock()
-        client.graphiti = AsyncMock()
+        client.make_graphiti.return_value = AsyncMock()
         updater = GraphMemoryUpdater(kg_client=client, group_id="my-sim-42")
 
         updater._send_to_graph("Some text")
@@ -339,7 +339,7 @@ class TestGraphMemoryUpdater:
             kg_mod.get_kg_client = lambda: mock_client
             try:
                 updater = GraphMemoryUpdater(kg_client=None, group_id="lazy-init")
-                assert updater.graphiti is mock_client.graphiti
+                assert updater.kg_client is mock_client
                 assert updater.group_id == "lazy-init"
             finally:
                 kg_mod.get_kg_client = original
@@ -359,7 +359,7 @@ class TestGraphMemoryManager:
     def _make_manager_updater(self, sim_id="sim1", group_id="grp1"):
         from app.services.graph_memory_updater import GraphMemoryManager
         client = MagicMock()
-        client.graphiti = AsyncMock()
+        client.make_graphiti.return_value = AsyncMock()
         return GraphMemoryManager.create_updater(
             sim_id, group_id, kg_client=client
         )

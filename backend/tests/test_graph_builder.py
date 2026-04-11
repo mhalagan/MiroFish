@@ -31,10 +31,17 @@ SAMPLE_ONTOLOGY = {
 
 
 def _make_builder(mock_graphiti=None, mock_driver=None):
-    """Create a GraphBuilderService with mocked KGClient."""
+    """Create a GraphBuilderService with mocked KGClient.
+
+    KGClient.make_graphiti() returns the mock Graphiti so each call to
+    _ingest_chunks gets a fresh instance (as the real code does).
+    """
     kg_client = MagicMock()
-    kg_client.graphiti = mock_graphiti or AsyncMock()
+    kg_client.make_graphiti.return_value = mock_graphiti or AsyncMock()
     kg_client.driver = mock_driver or MagicMock()
+    # Reset the module-level indices flag so ensure_indices runs
+    import app.services.kg_client as kg_module
+    kg_module._indices_built = False
     return GraphBuilderService(kg_client=kg_client)
 
 

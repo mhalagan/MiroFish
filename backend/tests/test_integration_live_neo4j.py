@@ -55,20 +55,15 @@ def test_group_id() -> str:
 def kg_client():
     """Real KGClient connected to live Neo4j.
 
-    Uses a single persistent event loop for both initialize and close so
-    Graphiti's internal async Neo4j driver can close sockets in the same
-    loop they were opened in.
+    The new KGClient only holds a sync Neo4j driver. Graphiti instances are
+    created fresh per-operation via make_graphiti() — no async init/close
+    needed at the client level.
     """
     from app.services.kg_client import KGClient
 
-    loop = asyncio.new_event_loop()
     client = KGClient()
-    loop.run_until_complete(client.initialize())
     yield client
-    try:
-        loop.run_until_complete(client.close())
-    finally:
-        loop.close()
+    client.close()
 
 
 @pytest.fixture(scope="module", autouse=True)
@@ -94,9 +89,11 @@ class TestKGClientConnection:
             result = session.run("RETURN 1 AS n").single()
             assert result["n"] == 1
 
-    def test_graphiti_instance_exists(self, kg_client):
-        """KGClient exposes a graphiti attribute."""
-        assert kg_client.graphiti is not None
+    def test_make_graphiti_returns_instance(self, kg_client):
+        """KGClient.make_graphiti() returns a usable Graphiti instance."""
+        from graphiti_core import Graphiti
+        g = kg_client.make_graphiti()
+        assert isinstance(g, Graphiti)
 
 
 class TestEntityReaderLive:

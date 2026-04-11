@@ -113,58 +113,52 @@ def group_id() -> str:
 
 @pytest.fixture(scope="module")
 def kg_client():
-    from app.services.kg_client import KGClient
+    """Plain KGClient — no persistent loop needed anymore.
 
-    loop = asyncio.new_event_loop()
+    With the new architecture, each async operation creates its own fresh
+    Graphiti instance inside its own asyncio.run() block, so there's no
+    shared event-loop-bound state.
+    """
+    from app.services.kg_client import KGClient, close_kg_client
+
+    # Reset any module-level singleton state from prior tests
+    close_kg_client()
+
     client = KGClient()
-    loop.run_until_complete(client.initialize())
-    yield client, loop
-    try:
-        loop.run_until_complete(client.close())
-    finally:
-        loop.close()
+    yield client
+    client.close()
 
 
 @pytest.fixture(scope="module", autouse=True)
 def cleanup(kg_client, group_id):
-    client, _ = kg_client
-    with client.driver.session() as session:
+    with kg_client.driver.session() as session:
         session.run("MATCH (n) WHERE n.group_id = $gid DETACH DELETE n", gid=group_id)
     yield
-    with client.driver.session() as session:
+    with kg_client.driver.session() as session:
         session.run("MATCH (n) WHERE n.group_id = $gid DETACH DELETE n", gid=group_id)
 
 
 class TestFullPipeline:
     """End-to-end test: ingest → verify → read → search."""
 
-    def test_step1_ingest_text_via_graphiti(self, kg_client, group_id):
-        """Ingest text through Graphiti — this calls OpenAI for entity extraction."""
-        from app.services.ontology_registry import build_ontology
-        from graphiti_core.nodes import EpisodeType
+    def test_step1_ingest_text_via_graph_builder(self, kg_client, group_id):
+        """Ingest text through GraphBuilderService (the real production path).
 
-        client, loop = kg_client
-        entity_types, edge_types, edge_map = build_ontology(SAMPLE_ONTOLOGY)
+        This exercises the full chain: make_graphiti() → add_episode() →
+        OpenAI extraction → Neo4j write. Uses asyncio.run() the same way
+        the Flask API layer does.
+        """
+        from app.services.graph_builder import GraphBuilderService
 
-        async def ingest():
-            await client.graphiti.add_episode(
-                name="Sample text ingestion",
-                episode_body=SAMPLE_TEXT,
-                source=EpisodeType.text,
-                reference_time=datetime.now(timezone.utc),
-                group_id=group_id,
-                source_description="Integration test sample",
-                entity_types=entity_types,
-            )
-
-        loop.run_until_complete(ingest())
-        # If we get here without exception, Graphiti successfully called OpenAI
-        # and wrote the extraction results into Neo4j.
+        builder = GraphBuilderService(kg_client=kg_client)
+        episodes_created = asyncio.run(
+            builder._ingest_chunks(group_id, [SAMPLE_TEXT], SAMPLE_ONTOLOGY)
+        )
+        assert episodes_created == 1
 
     def test_step2_verify_entities_in_neo4j(self, kg_client, group_id):
         """Verify Graphiti wrote entities to Neo4j via direct Cypher."""
-        client, _ = kg_client
-        with client.driver.session() as session:
+        with kg_client.driver.session() as session:
             result = session.run(
                 "MATCH (n) WHERE n.group_id = $gid RETURN count(n) AS cnt",
                 gid=group_id,
@@ -178,29 +172,22 @@ class TestFullPipeline:
         """EntityReader reads Graphiti-extracted entities."""
         from app.services.entity_reader import EntityReader
 
-        client, _ = kg_client
-        reader = EntityReader(kg_client=client)
+        reader = EntityReader(kg_client=kg_client)
         nodes = reader.get_all_nodes(group_id)
 
         assert len(nodes) > 0
-        # Verify we got real entity names (not empty strings)
         names = [n["name"] for n in nodes if n["name"]]
         assert len(names) > 0
-
         print(f"\n  EntityReader found: {names}")
-
-        # We expect OpenAI to extract at least "Sam Altman", "OpenAI", "Microsoft"
-        # but we don't hard-assert specific names since LLM extraction can vary.
 
     def test_step4_filter_by_entity_types(self, kg_client, group_id):
         """Filter entities by type."""
         from app.services.entity_reader import EntityReader
 
-        client, _ = kg_client
-        reader = EntityReader(kg_client=client)
+        reader = EntityReader(kg_client=kg_client)
         filtered = reader.filter_defined_entities(
             group_id,
-            defined_entity_types=None,  # Get all typed entities
+            defined_entity_types=None,
             enrich_with_edges=True,
         )
 
@@ -212,35 +199,73 @@ class TestFullPipeline:
         """GraphToolsService returns real stats from the ingested data."""
         from app.services.graph_tools import GraphToolsService
 
-        client, _ = kg_client
-        tools = GraphToolsService(kg_client=client)
+        tools = GraphToolsService(kg_client=kg_client)
         stats = tools.get_graph_statistics(group_id)
 
         assert stats["node_count"] > 0
         print(f"\n  Graph stats: {stats}")
 
     def test_step6_graphiti_semantic_search(self, kg_client, group_id):
-        """Graphiti semantic search against the ingested content."""
+        """Graphiti semantic search against the ingested content.
+
+        Now that search_graph() creates its own Graphiti instance per call,
+        we can just invoke it directly — no loop patching needed.
+        """
         from app.services.graph_tools import GraphToolsService
 
-        client, _ = kg_client
-        tools = GraphToolsService(kg_client=client)
+        tools = GraphToolsService(kg_client=kg_client)
+        result = tools.search_graph(group_id, "Who is the CEO of OpenAI?", limit=5)
 
-        # Monkey-patch asyncio.run to use our persistent loop
-        import asyncio as asyncio_module
-        original_run = asyncio_module.run
-        _, loop = kg_client
-
-        def run_on_loop(coro):
-            return loop.run_until_complete(coro)
-
-        asyncio_module.run = run_on_loop
-        try:
-            result = tools.search_graph(group_id, "Who is the CEO of OpenAI?", limit=5)
-        finally:
-            asyncio_module.run = original_run
-
-        # Graphiti may return results in different shapes depending on version;
-        # we just verify the search executed without error and returned something.
         print(f"\n  Search returned {result.total_count} results")
         print(f"  Facts: {result.facts[:3]}")
+
+    def test_step7_memory_updater_multiple_sends_same_thread(self, kg_client, group_id):
+        """GraphMemoryUpdater._send_to_graph must work across multiple calls.
+
+        Previously this would fail because all sends reused one Graphiti
+        whose Neo4j sockets were bound to the first asyncio.run()'s loop.
+        With per-call Graphiti creation, each send is independent.
+        """
+        from app.services.graph_memory_updater import GraphMemoryUpdater
+
+        updater = GraphMemoryUpdater(kg_client=kg_client, group_id=group_id)
+        # Two consecutive sends — would previously crash on the second one
+        updater._send_to_graph("Agent Alice created a post about AI.")
+        updater._send_to_graph("Agent Bob liked the post about AI.")
+        # If we reached here, both sends succeeded
+
+    def test_step8_background_thread_ingest(self, kg_client, group_id):
+        """Critical: the real production path runs _ingest_chunks from a
+        background thread via asyncio.run(). This must work without
+        'attached to a different loop' errors.
+        """
+        import threading
+        from app.services.graph_builder import GraphBuilderService
+
+        builder = GraphBuilderService(kg_client=kg_client)
+        errors = []
+
+        def worker():
+            try:
+                asyncio.run(
+                    builder._ingest_chunks(
+                        group_id + "-bg",
+                        ["Graphiti is an open-source temporal knowledge graph."],
+                        SAMPLE_ONTOLOGY,
+                    )
+                )
+            except Exception as e:
+                errors.append(e)
+
+        t = threading.Thread(target=worker)
+        t.start()
+        t.join(timeout=60)
+
+        assert not errors, f"Background thread ingestion failed: {errors}"
+
+        # Clean up the bg group_id
+        with kg_client.driver.session() as session:
+            session.run(
+                "MATCH (n) WHERE n.group_id = $gid DETACH DELETE n",
+                gid=group_id + "-bg",
+            )

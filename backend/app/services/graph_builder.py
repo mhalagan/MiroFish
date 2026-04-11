@@ -48,7 +48,7 @@ class GraphBuilderService:
         if kg_client is None:
             from .kg_client import get_kg_client
             kg_client = get_kg_client()
-        self.graphiti = kg_client.graphiti
+        self.kg_client = kg_client
         self.driver = kg_client.driver
         self.task_manager = TaskManager()
 
@@ -201,34 +201,49 @@ class GraphBuilderService:
         ontology: Dict[str, Any],
         progress_callback: Optional[Callable] = None,
     ) -> int:
-        """Ingest text chunks as Graphiti episodes."""
+        """Ingest text chunks as Graphiti episodes.
+
+        Creates a fresh Graphiti instance inside this single async call and
+        closes it when done. This ensures Graphiti's internal async Neo4j
+        driver sockets live entirely within one event loop, avoiding
+        "attached to a different loop" errors when invoked from background
+        threads via ``asyncio.run()``.
+        """
         from .ontology_registry import build_ontology
+        from .kg_client import ensure_indices
 
         entity_types, _edge_types, _edge_type_map = build_ontology(ontology)
 
+        graphiti = self.kg_client.make_graphiti()
         episodes_created = 0
         total = len(chunks)
-        for i, chunk in enumerate(chunks):
-            try:
-                await self.graphiti.add_episode(
-                    name=f"mirofish-chunk-{i + 1}",
-                    episode_body=chunk,
-                    source=EpisodeType.text,
-                    reference_time=datetime.now(timezone.utc),
-                    group_id=group_id,
-                    source_description="MiroFish document ingestion",
-                    entity_types=entity_types,
-                )
-                episodes_created += 1
-            except Exception as e:
-                logger.error(f"Failed to ingest chunk {i + 1}: {e}")
+        try:
+            await ensure_indices(graphiti)
 
-            if progress_callback:
-                progress = (i + 1) / total
-                progress_callback(
-                    t('progress.sendingBatch', current=i + 1, total=total, chunks=1),
-                    progress,
-                )
+            for i, chunk in enumerate(chunks):
+                try:
+                    await graphiti.add_episode(
+                        name=f"mirofish-chunk-{i + 1}",
+                        episode_body=chunk,
+                        source=EpisodeType.text,
+                        reference_time=datetime.now(timezone.utc),
+                        group_id=group_id,
+                        source_description="MiroFish document ingestion",
+                        entity_types=entity_types,
+                    )
+                    episodes_created += 1
+                except Exception as e:
+                    logger.error(f"Failed to ingest chunk {i + 1}: {e}")
+
+                if progress_callback:
+                    progress = (i + 1) / total
+                    progress_callback(
+                        t('progress.sendingBatch', current=i + 1, total=total, chunks=1),
+                        progress,
+                    )
+        finally:
+            await graphiti.close()
+
         return episodes_created
 
     # ------------------------------------------------------------------

@@ -218,7 +218,7 @@ class GraphToolsService:
         if kg_client is None:
             from .kg_client import get_kg_client
             kg_client = get_kg_client()
-        self.graphiti = kg_client.graphiti
+        self.kg_client = kg_client
         self.driver = kg_client.driver
         self._llm_client = llm_client
         logger.info("GraphToolsService initialized")
@@ -236,11 +236,21 @@ class GraphToolsService:
         limit: int = 10,
         scope: str = "edges",
     ) -> SearchResult:
-        """Semantic search via Graphiti."""
+        """Semantic search via Graphiti.
+
+        Creates a fresh Graphiti instance per call so the async Neo4j driver
+        sockets live entirely within one event loop (safe from background
+        threads and repeated calls).
+        """
+        async def _search() -> list:
+            graphiti = self.kg_client.make_graphiti()
+            try:
+                return await graphiti.search(query=query, group_ids=[graph_id])
+            finally:
+                await graphiti.close()
+
         try:
-            results = asyncio.run(
-                self.graphiti.search(query=query, group_ids=[graph_id])
-            )
+            results = asyncio.run(_search())
 
             facts = []
             edges = []

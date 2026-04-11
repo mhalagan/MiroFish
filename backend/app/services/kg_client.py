@@ -1,4 +1,22 @@
-"""Graphiti client setup and lifecycle management for MiroFish."""
+"""Graphiti + Neo4j client management for MiroFish.
+
+**Thread-safety note**: Graphiti's underlying async Neo4j driver binds its
+connection pool sockets to the event loop they were first used in. Reusing
+a single Graphiti instance across multiple ``asyncio.run()`` calls (which
+each create and close a fresh event loop) — or across threads — results in
+``RuntimeError: Task ... attached to a different loop``.
+
+MiroFish's Flask backend spawns background threads for long operations and
+uses ``asyncio.run()`` to bridge sync-to-async. To make this work correctly
+we:
+
+1. Share a **sync** Neo4j driver via ``KGClient.driver`` — the sync driver
+   is thread-safe and loop-independent, used for all Cypher queries.
+2. Create a **fresh** Graphiti instance for each async operation via
+   ``KGClient.make_graphiti()`` — callers wrap one full lifecycle
+   (create → use → close) inside a single ``asyncio.run()`` so no
+   Graphiti state leaks across loops.
+"""
 
 import asyncio
 import logging
@@ -12,8 +30,18 @@ from ..config import Config
 logger = logging.getLogger('mirofish.kg_client')
 
 
+# Module-level flag — Graphiti indices/constraints only need to be built once
+# per Neo4j database, and build_indices_and_constraints() is idempotent.
+_indices_built = False
+
+
 class KGClient:
-    """Manages a Graphiti instance connected to Neo4j."""
+    """Holds a shared Neo4j sync driver and creates fresh Graphiti instances.
+
+    The sync ``driver`` is thread-safe and shared across all callers for
+    Cypher queries. Graphiti instances are created per async operation via
+    ``make_graphiti()`` to avoid event-loop binding issues.
+    """
 
     def __init__(
         self,
@@ -27,45 +55,68 @@ class KGClient:
         if not password:
             raise ValueError("NEO4J_PASSWORD 未配置")
 
+        self._uri = uri
+        self._user = user
+        self._password = password
         self._driver = GraphDatabase.driver(uri, auth=(user, password))
-        self.graphiti = Graphiti(uri, user, password)
-        self._initialized = False
 
-    async def initialize(self) -> None:
-        """Build Graphiti indices and constraints."""
-        if not self._initialized:
-            await self.graphiti.build_indices_and_constraints()
-            self._initialized = True
-            logger.info("KGClient initialized")
+    def make_graphiti(self) -> Graphiti:
+        """Construct a fresh Graphiti instance.
 
-    async def close(self) -> None:
-        """Clean shutdown."""
-        await self.graphiti.close()
+        Each call returns a new instance. The caller must use it inside a
+        single ``asyncio.run()`` block and close it in that same block, e.g.::
+
+            async def ingest():
+                graphiti = kg_client.make_graphiti()
+                try:
+                    await graphiti.add_episode(...)
+                finally:
+                    await graphiti.close()
+
+            asyncio.run(ingest())
+        """
+        return Graphiti(self._uri, self._user, self._password)
+
+    def close(self) -> None:
+        """Close the shared Neo4j sync driver."""
         self._driver.close()
-        logger.info("KGClient closed")
+        logger.info("KGClient Neo4j driver closed")
 
     @property
     def driver(self):
-        """Neo4j driver for direct Cypher queries."""
+        """Neo4j sync driver — thread-safe, shared across callers."""
         return self._driver
 
 
-# Module-level singleton
+async def ensure_indices(graphiti: Graphiti) -> None:
+    """Build Graphiti indices/constraints once per process.
+
+    Must be called inside the same event loop that will use ``graphiti``.
+    Idempotent — safe to call multiple times; only the first call does work.
+    """
+    global _indices_built
+    if not _indices_built:
+        await graphiti.build_indices_and_constraints()
+        _indices_built = True
+        logger.info("Graphiti indices and constraints built")
+
+
+# Module-level singleton holds only the thread-safe sync Neo4j driver.
 _kg_client: Optional[KGClient] = None
 
 
 def get_kg_client() -> KGClient:
-    """Get or create the shared KGClient singleton."""
+    """Return the shared KGClient. Safe from any thread."""
     global _kg_client
     if _kg_client is None:
         _kg_client = KGClient()
-        asyncio.run(_kg_client.initialize())
     return _kg_client
 
 
 def close_kg_client() -> None:
     """Shutdown the shared KGClient."""
-    global _kg_client
+    global _kg_client, _indices_built
     if _kg_client is not None:
-        asyncio.run(_kg_client.close())
+        _kg_client.close()
         _kg_client = None
+        _indices_built = False

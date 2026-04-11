@@ -237,7 +237,7 @@ class GraphMemoryUpdater:
             from .kg_client import get_kg_client
             kg_client = get_kg_client()
 
-        self.graphiti = kg_client.graphiti
+        self.kg_client = kg_client
         self.group_id = group_id
 
         # Activity queue
@@ -434,18 +434,35 @@ class GraphMemoryUpdater:
                     self._failed_count += 1
 
     def _send_to_graph(self, text: str):
-        """Send a single text episode to the Graphiti knowledge graph."""
+        """Send a single text episode to the Graphiti knowledge graph.
+
+        Creates a fresh Graphiti instance per call so the async Neo4j driver
+        sockets live entirely within one event loop. This is essential
+        because this method runs in a background worker thread and is called
+        repeatedly — reusing a shared Graphiti would cross event loop
+        boundaries and raise "attached to a different loop" errors.
+        """
+        from .kg_client import ensure_indices
+
         entity_types, _edge_types, _edge_map = get_default_ontology()
 
-        asyncio.run(self.graphiti.add_episode(
-            name=f"sim-activity-{self.group_id}",
-            episode_body=text,
-            source=EpisodeType.text,
-            reference_time=datetime.now(timezone.utc),
-            group_id=self.group_id,
-            source_description="MiroFish simulation activity",
-            entity_types=entity_types,
-        ))
+        async def _send():
+            graphiti = self.kg_client.make_graphiti()
+            try:
+                await ensure_indices(graphiti)
+                await graphiti.add_episode(
+                    name=f"sim-activity-{self.group_id}",
+                    episode_body=text,
+                    source=EpisodeType.text,
+                    reference_time=datetime.now(timezone.utc),
+                    group_id=self.group_id,
+                    source_description="MiroFish simulation activity",
+                    entity_types=entity_types,
+                )
+            finally:
+                await graphiti.close()
+
+        asyncio.run(_send())
 
     def _flush_remaining(self):
         """Drain queue and buffers, sending any leftover activities."""

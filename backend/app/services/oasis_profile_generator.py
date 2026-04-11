@@ -197,11 +197,11 @@ class OasisProfileGenerator:
             base_url=self.base_url
         )
 
-        # Graphiti客户端用于检索丰富上下文
+        # KG client for enrichment searches (Graphiti is created fresh per call)
         if kg_client is None:
             from .kg_client import get_kg_client
             kg_client = get_kg_client()
-        self.graphiti = kg_client.graphiti
+        self.kg_client = kg_client
         self.graph_id = graph_id
     
     def generate_profile_from_entity(
@@ -305,10 +305,18 @@ class OasisProfileGenerator:
 
         comprehensive_query = t('progress.zepSearchQuery', name=entity_name)
 
+        async def _do_search():
+            graphiti = self.kg_client.make_graphiti()
+            try:
+                return await graphiti.search(
+                    query=comprehensive_query,
+                    group_ids=[self.graph_id],
+                )
+            finally:
+                await graphiti.close()
+
         try:
-            search_results = asyncio.run(
-                self.graphiti.search(query=comprehensive_query, group_ids=[self.graph_id])
-            )
+            search_results = asyncio.run(_do_search())
 
             all_facts = set()
             all_summaries = set()
