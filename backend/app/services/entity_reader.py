@@ -73,7 +73,7 @@ class EntityReader:
         with self.driver.session() as session:
             result = session.run(
                 "MATCH (n) WHERE n.group_id = $gid "
-                "RETURN n.uuid_ AS uuid, n.name AS name, "
+                "RETURN n.uuid AS uuid, n.name AS name, "
                 "labels(n) AS labels, n.summary AS summary",
                 gid=graph_id,
             )
@@ -94,8 +94,8 @@ class EntityReader:
         with self.driver.session() as session:
             result = session.run(
                 "MATCH (a)-[r]->(b) WHERE r.group_id = $gid "
-                "RETURN r.uuid_ AS uuid, r.name AS name, r.fact AS fact, "
-                "a.uuid_ AS source_node_uuid, b.uuid_ AS target_node_uuid",
+                "RETURN r.uuid AS uuid, r.name AS name, r.fact AS fact, "
+                "a.uuid AS source_node_uuid, b.uuid AS target_node_uuid",
                 gid=graph_id,
             )
             edges = []
@@ -115,10 +115,10 @@ class EntityReader:
         """Get edges connected to a specific node."""
         with self.driver.session() as session:
             result = session.run(
-                "MATCH (n)-[r]-(m) WHERE n.uuid_ = $uuid "
-                "RETURN r.uuid_ AS uuid, r.name AS name, r.fact AS fact, "
-                "startNode(r).uuid_ AS source_node_uuid, "
-                "endNode(r).uuid_ AS target_node_uuid",
+                "MATCH (n)-[r]-(m) WHERE n.uuid = $uuid "
+                "RETURN r.uuid AS uuid, r.name AS name, r.fact AS fact, "
+                "startNode(r).uuid AS source_node_uuid, "
+                "endNode(r).uuid AS target_node_uuid",
                 uuid=node_uuid,
             )
             edges = []
@@ -227,8 +227,8 @@ class EntityReader:
         """Get a single entity with its related edges and nodes."""
         with self.driver.session() as session:
             node_result = session.run(
-                "MATCH (n) WHERE n.uuid_ = $uuid "
-                "RETURN n.uuid_ AS uuid, n.name AS name, "
+                "MATCH (n) WHERE n.uuid = $uuid "
+                "RETURN n.uuid AS uuid, n.name AS name, "
                 "labels(n) AS labels, n.summary AS summary",
                 uuid=entity_uuid,
             )

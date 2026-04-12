@@ -113,7 +113,7 @@ class TestEntityReaderLive:
         with kg_client.driver.session() as session:
             session.run(
                 "CREATE (n:Entity:Person {"
-                "uuid_: $uuid, name: $name, group_id: $gid, "
+                "uuid: $uuid, name: $name, group_id: $gid, "
                 "summary: $summary, created_at: datetime()})",
                 uuid="test-person-1",
                 name="Alice Test",
@@ -134,7 +134,7 @@ class TestEntityReaderLive:
         with kg_client.driver.session() as session:
             session.run(
                 "CREATE (n:Entity:Organization {"
-                "uuid_: $uuid, name: $name, group_id: $gid, "
+                "uuid: $uuid, name: $name, group_id: $gid, "
                 "summary: '', created_at: datetime()})",
                 uuid="test-org-1",
                 name="Acme Corp",
@@ -191,7 +191,7 @@ class TestGraphBuilderLive:
         with kg_client.driver.session() as session:
             session.run(
                 "CREATE (n:Entity:Person {"
-                "uuid_: 'throwaway-1', name: 'ThrowAway', "
+                "uuid: 'throwaway-1', name: 'ThrowAway', "
                 "group_id: $gid, summary: '', created_at: datetime()})",
                 gid=throwaway_gid,
             )
@@ -237,9 +237,9 @@ class TestGraphToolsLive:
         # Seed a relationship with a searchable fact
         with kg_client.driver.session() as session:
             session.run(
-                "MATCH (a {uuid_: 'test-person-1'}), (b {uuid_: 'test-org-1'}) "
+                "MATCH (a {uuid: 'test-person-1'}), (b {uuid: 'test-org-1'}) "
                 "CREATE (a)-[r:WORKS_FOR {"
-                "uuid_: 'test-edge-1', name: 'WORKS_FOR', "
+                "uuid: 'test-edge-1', name: 'WORKS_FOR', "
                 "fact: 'Alice Test works for Acme Corp', "
                 "group_id: $gid, created_at: datetime()}]->(b)",
                 gid=test_group_id,

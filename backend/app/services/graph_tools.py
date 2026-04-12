@@ -295,8 +295,8 @@ class GraphToolsService:
                 "OR toLower(r.name) CONTAINS toLower($q) "
                 "OR toLower(a.name) CONTAINS toLower($q) "
                 "OR toLower(b.name) CONTAINS toLower($q)) "
-                "RETURN r.uuid_ AS uuid, r.name AS name, r.fact AS fact, "
-                "a.uuid_ AS src_uuid, b.uuid_ AS tgt_uuid, "
+                "RETURN r.uuid AS uuid, r.name AS name, r.fact AS fact, "
+                "a.uuid AS src_uuid, b.uuid AS tgt_uuid, "
                 "a.name AS src_name, b.name AS tgt_name "
                 "LIMIT $limit",
                 gid=graph_id, q=query, limit=limit,
@@ -319,7 +319,7 @@ class GraphToolsService:
         with self.driver.session() as session:
             result = session.run(
                 "MATCH (n) WHERE n.group_id = $gid "
-                "RETURN n.uuid_ AS uuid, n.name AS name, "
+                "RETURN n.uuid AS uuid, n.name AS name, "
                 "labels(n) AS labels, n.summary AS summary",
                 gid=graph_id,
             )
@@ -339,8 +339,8 @@ class GraphToolsService:
         with self.driver.session() as session:
             result = session.run(
                 "MATCH (a)-[r]->(b) WHERE r.group_id = $gid "
-                "RETURN r.uuid_ AS uuid, r.name AS name, r.fact AS fact, "
-                "a.uuid_ AS src_uuid, b.uuid_ AS tgt_uuid, "
+                "RETURN r.uuid AS uuid, r.name AS name, r.fact AS fact, "
+                "a.uuid AS src_uuid, b.uuid AS tgt_uuid, "
                 "a.name AS src_name, b.name AS tgt_name, "
                 "r.created_at AS created_at, r.valid_at AS valid_at, "
                 "r.invalid_at AS invalid_at, r.expired_at AS expired_at",
@@ -367,8 +367,8 @@ class GraphToolsService:
         """Get detail for a single node."""
         with self.driver.session() as session:
             result = session.run(
-                "MATCH (n) WHERE n.uuid_ = $uuid "
-                "RETURN n.uuid_ AS uuid, n.name AS name, "
+                "MATCH (n) WHERE n.uuid = $uuid "
+                "RETURN n.uuid AS uuid, n.name AS name, "
                 "labels(n) AS labels, n.summary AS summary",
                 uuid=node_uuid,
             )
@@ -387,9 +387,9 @@ class GraphToolsService:
         """Get edges for a specific node."""
         with self.driver.session() as session:
             result = session.run(
-                "MATCH (a)-[r]-(b) WHERE a.uuid_ = $uuid AND r.group_id = $gid "
-                "RETURN r.uuid_ AS uuid, r.name AS name, r.fact AS fact, "
-                "startNode(r).uuid_ AS src_uuid, endNode(r).uuid_ AS tgt_uuid, "
+                "MATCH (a)-[r]-(b) WHERE a.uuid = $uuid AND r.group_id = $gid "
+                "RETURN r.uuid AS uuid, r.name AS name, r.fact AS fact, "
+                "startNode(r).uuid AS src_uuid, endNode(r).uuid AS tgt_uuid, "
                 "startNode(r).name AS src_name, endNode(r).name AS tgt_name, "
                 "r.created_at AS created_at, r.valid_at AS valid_at, "
                 "r.invalid_at AS invalid_at",
@@ -416,7 +416,7 @@ class GraphToolsService:
         with self.driver.session() as session:
             result = session.run(
                 "MATCH (n) WHERE n.group_id = $gid AND $label IN labels(n) "
-                "RETURN n.uuid_ AS uuid, n.name AS name, "
+                "RETURN n.uuid AS uuid, n.name AS name, "
                 "labels(n) AS labels, n.summary AS summary "
                 "LIMIT $limit",
                 gid=graph_id, label=entity_type, limit=limit,

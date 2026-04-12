@@ -129,7 +129,7 @@ class GraphBuilderService:
         with self.driver.session() as session:
             nodes_result = session.run(
                 "MATCH (n) WHERE n.group_id = $gid "
-                "RETURN n.uuid_ AS uuid, n.name AS name, labels(n) AS labels, "
+                "RETURN n.uuid AS uuid, n.name AS name, labels(n) AS labels, "
                 "n.summary AS summary, n.created_at AS created_at",
                 gid=group_id,
             )
@@ -149,8 +149,8 @@ class GraphBuilderService:
 
             edges_result = session.run(
                 "MATCH (a)-[r]->(b) WHERE r.group_id = $gid "
-                "RETURN r.uuid_ AS uuid, r.name AS name, r.fact AS fact, "
-                "a.uuid_ AS source_uuid, b.uuid_ AS target_uuid, "
+                "RETURN r.uuid AS uuid, r.name AS name, r.fact AS fact, "
+                "a.uuid AS source_uuid, b.uuid AS target_uuid, "
                 "r.created_at AS created_at, r.valid_at AS valid_at, "
                 "r.invalid_at AS invalid_at, r.expired_at AS expired_at",
                 gid=group_id,
