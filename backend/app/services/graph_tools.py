@@ -432,8 +432,31 @@ class GraphToolsService:
                 for r in result
             ]
 
-    def get_entity_summary(self, graph_id: str, entity_uuid: str) -> dict[str, Any]:
-        """Get entity with relationship summary."""
+    def get_entity_summary(
+        self,
+        graph_id: str,
+        entity_uuid: str = "",
+        entity_name: str = "",
+    ) -> dict[str, Any]:
+        """Get entity with relationship summary.
+
+        The report agent passes ``entity_name`` (a human-readable name).
+        We look up by name via Cypher if no UUID is provided.
+        """
+        if not entity_uuid and entity_name:
+            # Look up UUID by name
+            with self.driver.session() as session:
+                result = session.run(
+                    "MATCH (n) WHERE n.group_id = $gid AND n.name = $name "
+                    "RETURN n.uuid AS uuid LIMIT 1",
+                    gid=graph_id, name=entity_name,
+                )
+                record = result.single()
+                if record and record["uuid"]:
+                    entity_uuid = record["uuid"]
+                else:
+                    return {"error": f"Entity not found: {entity_name}"}
+
         node = self.get_node_detail(entity_uuid)
         if not node:
             return {"error": "Entity not found"}
@@ -494,6 +517,7 @@ class GraphToolsService:
         graph_id: str,
         query: str,
         simulation_requirement: str = "",
+        report_context: str = "",
     ) -> InsightForgeResult:
         """Deep retrieval with auto-generated sub-questions."""
         # Generate sub-queries via LLM
@@ -565,7 +589,7 @@ class GraphToolsService:
             f"What trends or patterns exist in {query}?",
         ]
 
-    def panorama_search(self, graph_id: str, query: str = "") -> PanoramaResult:
+    def panorama_search(self, graph_id: str, query: str = "", include_expired: bool = True) -> PanoramaResult:
         """Get complete graph panorama including expired facts."""
         nodes = self.get_all_nodes(graph_id)
         edges = self.get_all_edges(graph_id, include_temporal=True)
@@ -594,12 +618,19 @@ class GraphToolsService:
 
     def interview_agents(
         self,
-        graph_id: str,
-        simulation_id: str,
-        interview_topic: str,
-        num_agents: int = 3,
+        simulation_id: str = "",
+        interview_requirement: str = "",
+        simulation_requirement: str = "",
+        max_agents: int = 3,
+        # Legacy parameter names for backward compatibility
+        graph_id: str = "",
+        interview_topic: str = "",
+        num_agents: int = 0,
     ) -> InterviewResult:
         """Interview simulation agents — reads from action logs, not graph."""
+        # Normalize parameter names (report_agent uses interview_requirement/max_agents)
+        topic = interview_requirement or interview_topic
+        agent_count = max_agents or num_agents or 3
         import os
         sim_dir = os.path.join(Config.OASIS_SIMULATION_DATA_DIR, simulation_id)
         interviews = []
@@ -610,7 +641,7 @@ class GraphToolsService:
             with open(profiles_path, 'r') as f:
                 profiles = json.load(f)
 
-            for profile in profiles[:num_agents]:
+            for profile in profiles[:agent_count]:
                 name = profile.get("name", profile.get("user_name", "Unknown"))
                 agent_type = profile.get("source_entity_type", "Agent")
                 persona = profile.get("persona", "")
@@ -619,7 +650,7 @@ class GraphToolsService:
                 try:
                     prompt = (
                         f"You are {name}. Your persona: {persona[:500]}\n\n"
-                        f"Topic: {interview_topic}\n"
+                        f"Topic: {topic}\n"
                         f"Give a brief response (2-3 sentences) from this persona's perspective."
                     )
                     response = self.llm.chat(prompt)
@@ -632,8 +663,8 @@ class GraphToolsService:
                     logger.warning(f"Interview failed for {name}: {e}")
 
         return InterviewResult(
-            topic=interview_topic,
+            topic=topic,
             agents_interviewed=len(interviews),
             interviews=interviews,
-            summary=f"Interviewed {len(interviews)} agents about '{interview_topic}'",
+            summary=f"Interviewed {len(interviews)} agents about '{topic}'",
         )
