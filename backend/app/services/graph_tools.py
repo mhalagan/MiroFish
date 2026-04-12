@@ -501,13 +501,41 @@ class GraphToolsService:
             "entity_types": entity_types,
         }
 
-    def get_simulation_context(self, graph_id: str) -> dict[str, Any]:
-        """Get full simulation context for report generation."""
+    def get_simulation_context(self, graph_id: str, simulation_requirement: str = "") -> dict[str, Any]:
+        """Get full simulation context for report generation.
+
+        Returns the structure expected by ``report_agent.py``:
+        ``graph_statistics`` with ``total_nodes``, ``total_edges``,
+        ``entity_types`` (dict), plus ``total_entities`` and ``related_facts``.
+        """
         nodes = self.get_all_nodes(graph_id)
         edges = self.get_all_edges(graph_id)
         stats = self.get_graph_statistics(graph_id)
+
+        # Build entity_types as dict {type_name: count} — report_agent expects keys()
+        entity_type_counts: dict[str, int] = {}
+        for n in nodes:
+            for label in n.labels:
+                if label not in ("Entity", "Node", "Episodic"):
+                    entity_type_counts[label] = entity_type_counts.get(label, 0) + 1
+
+        # Collect facts from edges
+        related_facts = [e.fact for e in edges if e.fact]
+
+        # Count typed entities (those with labels beyond Entity/Node/Episodic)
+        total_entities = sum(
+            1 for n in nodes
+            if any(l not in ("Entity", "Node", "Episodic") for l in n.labels)
+        )
+
         return {
-            "statistics": stats,
+            "graph_statistics": {
+                "total_nodes": stats["node_count"],
+                "total_edges": stats["edge_count"],
+                "entity_types": entity_type_counts,
+            },
+            "total_entities": total_entities,
+            "related_facts": related_facts,
             "nodes": [n.to_dict() for n in nodes[:50]],
             "edges": [e.to_dict() for e in edges[:100]],
         }
