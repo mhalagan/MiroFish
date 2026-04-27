@@ -122,10 +122,16 @@ LLM_API_KEY=your_api_key
 LLM_BASE_URL=https://dashscope.aliyuncs.com/compatible-mode/v1
 LLM_MODEL_NAME=qwen-plus
 
-# Zep Cloud Configuration
-# Free monthly quota is sufficient for simple usage: https://app.getzep.com/
-ZEP_API_KEY=your_zep_api_key
+# Neo4j / Graphiti Knowledge Graph
+NEO4J_URI=bolt://localhost:7687
+NEO4J_USER=neo4j
+NEO4J_PASSWORD=changeme
+
+# OpenAI API Key (required for Graphiti entity extraction during graph building)
+OPENAI_API_KEY=your_openai_api_key
 ```
+
+> **Note:** Start Neo4j before running MiroFish: `docker compose up neo4j -d`
 
 #### 2. Install Dependencies
 

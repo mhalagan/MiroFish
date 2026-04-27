@@ -285,8 +285,8 @@ def build_graph():
         
         # 检查配置
         errors = []
-        if not Config.ZEP_API_KEY:
-            errors.append(t('api.zepApiKeyMissing'))
+        if not Config.NEO4J_PASSWORD:
+            errors.append("NEO4J_PASSWORD not configured")
         if errors:
             logger.error(f"配置错误: {errors}")
             return jsonify({
@@ -381,86 +381,60 @@ def build_graph():
             try:
                 build_logger.info(f"[{task_id}] 开始构建图谱...")
                 task_manager.update_task(
-                    task_id, 
+                    task_id,
                     status=TaskStatus.PROCESSING,
                     message=t('progress.initGraphService')
                 )
-                
+
                 # 创建图谱构建服务
-                builder = GraphBuilderService(api_key=Config.ZEP_API_KEY)
-                
-                # 分块
+                from ..services.kg_client import get_kg_client
+                builder = GraphBuilderService(kg_client=get_kg_client())
+
+                # 创建图谱（生成 group_id）
                 task_manager.update_task(
                     task_id,
                     message=t('progress.textChunking'),
                     progress=5
                 )
-                chunks = TextProcessor.split_text(
-                    text, 
-                    chunk_size=chunk_size, 
-                    overlap=chunk_overlap
-                )
-                total_chunks = len(chunks)
-                
-                # 创建图谱
-                task_manager.update_task(
-                    task_id,
-                    message=t('progress.creatingZepGraph'),
-                    progress=10
-                )
                 graph_id = builder.create_graph(name=graph_name)
-                
+
                 # 更新项目的graph_id
                 project.graph_id = graph_id
                 ProjectManager.save_project(project)
-                
-                # 设置本体
-                task_manager.update_task(
-                    task_id,
-                    message=t('progress.settingOntology'),
-                    progress=15
+
+                # 分块
+                chunks = TextProcessor.split_text(
+                    text,
+                    chunk_size=chunk_size,
+                    overlap=chunk_overlap
                 )
-                builder.set_ontology(graph_id, ontology)
-                
+                total_chunks = len(chunks)
+
                 # 添加文本（progress_callback 签名是 (msg, progress_ratio)）
                 def add_progress_callback(msg, progress_ratio):
-                    progress = 15 + int(progress_ratio * 40)  # 15% - 55%
+                    progress = 15 + int(progress_ratio * 70)  # 15% - 85%
                     task_manager.update_task(
                         task_id,
                         message=msg,
                         progress=progress
                     )
-                
+
                 task_manager.update_task(
                     task_id,
                     message=t('progress.addingChunks', count=total_chunks),
                     progress=15
                 )
-                
-                episode_uuids = builder.add_text_batches(
-                    graph_id, 
-                    chunks,
-                    batch_size=3,
-                    progress_callback=add_progress_callback
-                )
-                
-                # 等待Zep处理完成（查询每个episode的processed状态）
-                task_manager.update_task(
-                    task_id,
-                    message=t('progress.waitingZepProcess'),
-                    progress=55
-                )
-                
-                def wait_progress_callback(msg, progress_ratio):
-                    progress = 55 + int(progress_ratio * 35)  # 55% - 90%
-                    task_manager.update_task(
-                        task_id,
-                        message=msg,
-                        progress=progress
+
+                import asyncio
+                episodes_created = asyncio.run(
+                    builder._ingest_chunks(
+                        graph_id,
+                        chunks,
+                        ontology,
+                        progress_callback=add_progress_callback
                     )
-                
-                builder._wait_for_episodes(episode_uuids, wait_progress_callback)
-                
+                )
+
                 # 获取图谱数据
                 task_manager.update_task(
                     task_id,
@@ -468,15 +442,15 @@ def build_graph():
                     progress=95
                 )
                 graph_data = builder.get_graph_data(graph_id)
-                
+
                 # 更新项目状态
                 project.status = ProjectStatus.GRAPH_COMPLETED
                 ProjectManager.save_project(project)
-                
+
                 node_count = graph_data.get("node_count", 0)
                 edge_count = graph_data.get("edge_count", 0)
                 build_logger.info(f"[{task_id}] 图谱构建完成: graph_id={graph_id}, 节点={node_count}, 边={edge_count}")
-                
+
                 # 完成
                 task_manager.update_task(
                     task_id,
@@ -491,23 +465,23 @@ def build_graph():
                         "chunk_count": total_chunks
                     }
                 )
-                
+
             except Exception as e:
                 # 更新项目状态为失败
                 build_logger.error(f"[{task_id}] 图谱构建失败: {str(e)}")
                 build_logger.debug(traceback.format_exc())
-                
+
                 project.status = ProjectStatus.FAILED
                 project.error = str(e)
                 ProjectManager.save_project(project)
-                
+
                 task_manager.update_task(
                     task_id,
                     status=TaskStatus.FAILED,
                     message=t('progress.buildFailed', error=str(e)),
                     error=traceback.format_exc()
                 )
-        
+
         # 启动后台线程
         thread = threading.Thread(target=build_task, daemon=True)
         thread.start()
@@ -572,15 +546,16 @@ def get_graph_data(graph_id: str):
     获取图谱数据（节点和边）
     """
     try:
-        if not Config.ZEP_API_KEY:
+        if not Config.NEO4J_PASSWORD:
             return jsonify({
                 "success": False,
-                "error": t('api.zepApiKeyMissing')
+                "error": "NEO4J_PASSWORD not configured"
             }), 500
-        
-        builder = GraphBuilderService(api_key=Config.ZEP_API_KEY)
+
+        from ..services.kg_client import get_kg_client
+        builder = GraphBuilderService(kg_client=get_kg_client())
         graph_data = builder.get_graph_data(graph_id)
-        
+
         return jsonify({
             "success": True,
             "data": graph_data
@@ -597,16 +572,17 @@ def get_graph_data(graph_id: str):
 @graph_bp.route('/delete/<graph_id>', methods=['DELETE'])
 def delete_graph(graph_id: str):
     """
-    删除Zep图谱
+    删除知识图谱
     """
     try:
-        if not Config.ZEP_API_KEY:
+        if not Config.NEO4J_PASSWORD:
             return jsonify({
                 "success": False,
-                "error": t('api.zepApiKeyMissing')
+                "error": "NEO4J_PASSWORD not configured"
             }), 500
-        
-        builder = GraphBuilderService(api_key=Config.ZEP_API_KEY)
+
+        from ..services.kg_client import get_kg_client
+        builder = GraphBuilderService(kg_client=get_kg_client())
         builder.delete_graph(graph_id)
         
         return jsonify({
